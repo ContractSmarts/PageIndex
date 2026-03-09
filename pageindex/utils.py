@@ -25,33 +25,73 @@ import time
 # Load environment variables
 load_dotenv()
 
+# ------
 
-## MODIFICATION: Backoff function for Azure OpenAI API calls
-## Logic to handle Azure 429s specifically
-#async def call_with_backoff(func, *args, max_retries=7, **kwargs):
-#    for attempt in range(max_retries):
-#        try:
-#            # Check if func is a coroutine or regular function
-#            if asyncio.iscoroutinefunction(func):
-#                return await func(*args, **kwargs)
-#            else:
-#                return func(*args, **kwargs)
-#        except Exception as e:
-#            err_msg = str(e)
-#            # Azure specific 429 detection
-#            if "429" in err_msg or "RateLimitReached" in err_msg:
-#                # Standard exponential backoff: 4, 8, 16, 32...
-#                # Plus jitter to prevent "thundering herd"
-#                wait_time = (2 ** (attempt + 2)) + random.uniform(0, 2)
-#                
-#                # If Azure tells us exactly how long to wait, we listen
-#                # Note: This depends on how the error object is structured in your utils
-#                print(f"⚠️ Rate Limit Hit. Backing off for {wait_time:.1f}s... (Attempt {attempt+1})")
-#                await asyncio.sleep(wait_time)
-#            else:
-#                # If it's a real error (Auth, Logic), don't retry, just fail.
-#                raise e
-#    raise Exception("Resiliency Error: Max retries exceeded.")
+from typing import Iterable, Awaitable, Callable, Any, List, Optional
+
+async def gather_sequential(
+    items: Iterable[Any],
+    async_fn: Callable[..., Awaitable[Any]],
+    *args,
+    return_exceptions: bool = False,
+    **kwargs,
+) -> List[Any]:
+    """
+    Sequential async executor.
+
+    Parameters
+    ----------
+    items : iterable
+        Items to iterate over.
+    async_fn : coroutine function
+        Function called as: await async_fn(item, *args, **kwargs)
+    *args, **kwargs :
+        Extra parameters forwarded to async_fn.
+    return_exceptions : bool
+        If True, exceptions are captured and returned in results list.
+        If False, first exception raises immediately.
+
+    Returns
+    -------
+    List[Any]
+        Results in the same order as items.
+    """
+    results: List[Any] = []
+
+    for item in items:
+        try:
+            result = await async_fn(item, *args, **kwargs)
+            results.append(result)
+        except Exception as e:
+            if return_exceptions:
+                results.append(e)
+            else:
+                raise
+
+    return results
+
+async def gather_sequential_new(
+    tasks: List[Awaitable[Any]],
+    *,
+    return_exceptions: bool = False,
+) -> List[Any]:
+    """
+    Sequentially await a list of coroutine objects (like asyncio.gather input).
+    Drop-in replacement for asyncio.gather(*tasks, return_exceptions=...),
+    except it runs sequentially.
+    """
+    results: List[Any] = []
+    for t in tasks:
+        try:
+            results.append(await t)
+        except Exception as e:
+            if return_exceptions:
+                results.append(e)
+            else:
+                raise
+    return results
+
+# ------
 
 # MODIFICATION: Azure Environment Variables
 AZURE_OPENAI_API_KEY = os.getenv("AZURE_OPENAI_API_KEY")
